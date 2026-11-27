@@ -71,9 +71,9 @@ const serial = async (valorestemperaturaAnalog) => {
 
       tempLote01 = tempConvertida;
 
-      const getFaixaIdealLote01 = await getFaixaIdeal(idLote01);
-      const tempMinLote01 = getFaixaIdealLote01[0]?.temperatura_min || 18;
-      const tempMaxLote01 = getFaixaIdealLote01[0]?.temperatura_max || 23;
+      const getFaixaIdealLote01 = await getFaixaIdeal(sensor01);
+      const tempMinLote01 = getFaixaIdealLote01[0]?.temperatura_min;
+      const tempMaxLote01 = getFaixaIdealLote01[0]?.temperatura_max;
 
       // armazena os valores dos sensores nos arrays correspondentes
       valorestemperaturaAnalog.push({
@@ -106,13 +106,30 @@ const serial = async (valorestemperaturaAnalog) => {
     return response;
   }
 
-  async function getFaixaIdeal(id_lote) {
+  async function getFaixaIdeal(id_sensor) {
     const [response] = await poolBancoDados.execute(
-      `SELECT c.temperatura_min, c.temperatura_max 
-        FROM lote l 
-        JOIN cerveja c ON l.fk_cerveja = c.id 
-        WHERE l.id = ?`,
-      [id_lote],
+      `SELECT
+	l.id AS idLote,
+	-- l.codigo AS lote,
+	t.id AS idTanque,
+    -- t.nome AS tanque,
+	c.temperatura_min,
+	c.temperatura_max
+FROM sensor s
+	INNER JOIN producao p
+		ON p.fk_sensor = s.id
+	INNER JOIN lote l
+		ON l.id = p.fk_lote
+	INNER JOIN tanque t
+		ON t.id = p.fk_tanque
+	INNER JOIN cerveja c
+		ON c.id = l.fk_cerveja
+WHERE s.id = ?
+	AND l.fk_status_lote = 1
+	AND p.dt_entrada <= NOW()
+	AND (p.dt_saida IS NULL OR p.dt_saida >= NOW())
+ORDER BY p.dt_entrada DESC LIMIT 1;`,
+      [id_sensor],
     );
     return response;
   }
