@@ -8,18 +8,18 @@ const SERIAL_BAUD_RATE = 9600;
 const SERVIDOR_PORTA = 3300;
 
 // habilita ou desabilita a inserção de dados no banco de dados
-const HABILITAR_OPERACAO_INSERIR = false;
+const HABILITAR_OPERACAO_INSERIR = true;
 
 // função para comunicação serial
 const serial = async (valorestemperaturaAnalog) => {
   // conexão com o banco de dados MySQL
   const poolBancoDados = mysql
     .createPool({
-      host: "INSIRA_O_IP_AQUI",
+      host: "localhost",
       user: "user_insert_zymos",
       password: "Zymos123!",
       database: "zymos",
-      port: 3307,
+      port: 3306,
     })
     .promise();
 
@@ -28,6 +28,9 @@ const serial = async (valorestemperaturaAnalog) => {
 
   // id do sensore
   const sensor01 = 1;
+
+  // id tanque
+  const tanque01 = 1;
 
   // temperatura do lote
   let tempLote01 = 0;
@@ -88,7 +91,12 @@ const serial = async (valorestemperaturaAnalog) => {
 
       // insere os dados no banco de dados (se habilitado)
       if (HABILITAR_OPERACAO_INSERIR) {
-        await enviarDadosBd(sensor01, idLote01, tempLote01.toFixed(2));
+        await enviarDadosBd(
+          idLote01,
+          tanque01,
+          tempLote01.toFixed(2),
+          getFaixaIdealLote01,
+        );
         console.log(`Dados inseridos no banco com sucesso.`);
       }
     });
@@ -97,12 +105,41 @@ const serial = async (valorestemperaturaAnalog) => {
   arduino.on("error", (mensagem) => {
     console.error(`Erro no Arduino (Mensagem: ${mensagem})`);
   });
-  async function enviarDadosBd(fk_sensor, temperatura) {
+
+  let idGeradoAlerta = null;
+
+  async function enviarDadosBd(fk_lote, fk_tanque, temperatura, faixaIdeal) {
+    let faixaMin = Number(faixaIdeal[0]?.temperatura_min);
+    let faixaMax = Number(faixaIdeal[0]?.temperatura_max);
+    let tipoAlertaId = 1;
+    let descricao = "";
+
     // este insert irá inserir os dados na tabela "leitura_sensor"
     const [response] = await poolBancoDados.execute(
-      "INSERT INTO leitura_sensor (temperatura, fk_sensor) VALUES (?, ?)",
-      [temperatura, fk_sensor],
+      "INSERT INTO leitura_sensor (fk_lote, fk_tanque, temperatura) VALUES (?, ?, ?)",
+      [fk_lote, fk_tanque, temperatura],
     );
+    let insertId = response.insertId;
+    console.log(insertId, "insertId");
+    if (Number(temperatura) < faixaMin) {
+      if (idGeradoAlerta === null) {
+        tipoAlertaId = 1;
+        descricao = `A temperatura: ${temperatura} está abaixo do ideal ${faixaMin}`;
+        idGeradoAlerta = await novoAlerta(insertId, tipoAlertaId, descricao);
+        console.log(idGeradoAlerta, "variavel idGeradoAlerta");
+      }
+    } else if (Number(temperatura) > 25) {
+      if (idGeradoAlerta === null) {
+        tipoAlertaId = 2;
+        descricao = `A temperatura: ${temperatura} está acima do ideal ${faixaMax}`;
+        idGeradoAlerta = await novoAlerta(insertId, tipoAlertaId, descricao);
+      }
+    } else {
+      if (idGeradoAlerta !== null) {
+        await fecharAlerta(idGeradoAlerta);
+        idGeradoAlerta = null;
+      }
+    }
     return response;
   }
 
@@ -130,6 +167,27 @@ WHERE s.id = ?
 	AND (p.dt_saida IS NULL OR p.dt_saida >= NOW())
 ORDER BY p.dt_entrada DESC LIMIT 1;`,
       [id_sensor],
+    );
+    return response;
+  }
+
+  async function novoAlerta(id_leitura, tipo_alerta, descricao) {
+    const [response] = await poolBancoDados.execute(
+      "INSERT INTO alerta (fk_leitura, fk_tipo_alerta, descricao) VALUES (?, ?, ?)",
+      [id_leitura, tipo_alerta, descricao],
+    );
+    console.log(response.insertId, "idAlerta Inserido");
+    return response.insertId;
+  }
+
+  async function fecharAlerta(id_alerta) {
+    const [response] = await poolBancoDados.execute(
+      "UPDATE alerta SET dt_resolucao = NOW() WHERE id = ?",
+      [id_alerta],
+    );
+
+    console.log(
+      `Alerta ID ${id_alerta} fechado — temperatura voltou ao ideal.`,
     );
     return response;
   }
