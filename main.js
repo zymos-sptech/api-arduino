@@ -182,7 +182,7 @@ ORDER BY p.dt_entrada DESC LIMIT 1;`,
 
   async function fecharAlerta(id_alerta) {
     const [response] = await poolBancoDados.execute(
-      "UPDATE alerta SET dt_resolucao = NOW() WHERE id = ?",
+      "UPDATE alerta SET dt_resolucao = NOW(), fk_tipo_alerta = 2 WHERE id = ?",
       [id_alerta],
     );
 
