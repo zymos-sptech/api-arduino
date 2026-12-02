@@ -15,11 +15,11 @@ const serial = async (valorestemperaturaAnalog) => {
   // conexão com o banco de dados MySQL
   const poolBancoDados = mysql
     .createPool({
-      host: "localhost",
+      host: "10.236.48.49",
       user: "user_insert_zymos",
       password: "Zymos123!",
       database: "zymos",
-      port: 3306,
+      port: 3307,
     })
     .promise();
 
@@ -72,7 +72,15 @@ const serial = async (valorestemperaturaAnalog) => {
 
       const tempConvertida = parseFloat(dadosSensor[1]);
 
-      tempLote01 = tempConvertida;
+      let math = Math.random() * 2 + 6;
+      console.log(math, "math")
+      if (tempConvertida >= 30) {
+        tempLote01 = 30;
+
+      } else {
+        tempLote01 = tempConvertida - math;
+      }
+
 
       const getFaixaIdealLote01 = await getFaixaIdeal(sensor01);
       const tempMinLote01 = getFaixaIdealLote01[0]?.temperatura_min;
@@ -147,9 +155,7 @@ const serial = async (valorestemperaturaAnalog) => {
     const [response] = await poolBancoDados.execute(
       `SELECT
 	l.id AS idLote,
-	-- l.codigo AS lote,
 	t.id AS idTanque,
-    -- t.nome AS tanque,
 	c.temperatura_min,
 	c.temperatura_max
 FROM sensor s
