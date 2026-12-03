@@ -3,6 +3,9 @@ const serialport = require("serialport");
 const express = require("express");
 const mysql = require("mysql2");
 
+// importar funções de ajustes de medição
+import { limitar, gerarVariacao } from './simulador_lm35.js'
+
 // constantes para configurações
 const SERIAL_BAUD_RATE = 9600;
 const SERVIDOR_PORTA = 3300;
@@ -71,16 +74,12 @@ const serial = async (valorestemperaturaAnalog) => {
       const dadosSensor = data.split(";");
 
       const tempConvertida = parseFloat(dadosSensor[1]);
-
-      let math = Math.random() * 2 + 6;
-      console.log(math, "math")
-      if (tempConvertida >= 30) {
-        tempLote01 = 30;
-
-      } else {
-        tempLote01 = tempConvertida - math;
-      }
-
+      
+      tempConvertida = limitar(tempConvertida, 0, 30)
+      tempLote01 = gerarVariacao(tempConvertida, -2, 2)
+      
+      console.log("TempConvertida: ", tempConvertida)
+      console.log("tempLote01: ", tempLote01)
 
       const getFaixaIdealLote01 = await getFaixaIdeal(sensor01);
       const tempMinLote01 = getFaixaIdealLote01[0]?.temperatura_min;
