@@ -93,14 +93,6 @@ const serial = async (valorestemperaturaAnalog) => {
         const tempMin = faixa[0]?.temperatura_min;
         const tempMax = faixa[0]?.temperatura_max;
 
-     
-        valorestemperaturaAnalog.push({
-          sensor: s.sensor,
-          temperatura: temp.toFixed(2),
-          faixaIdealMin: tempMin,
-          faixaIdealMax: tempMax,
-        });
-
         console.log(
           `\nSENSOR ${s.sensor} | Temp: ${temp.toFixed(2)}°C | Faixa Ideal: [${tempMin}°C - ${tempMax}°C]`,
         );
