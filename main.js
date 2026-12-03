@@ -4,7 +4,22 @@ const express = require("express");
 const mysql = require("mysql2");
 
 // importar funções de ajustes de medição
-import { limitar, gerarVariacao } from './simulador_lm35.js'
+//import { limitar, gerarVariacao } from './simulador_lm35.js'
+
+function limitar(valor, min, max) {
+    return Math.min(Math.max(valor, min), max)
+}
+
+function gerarAleatorio(min, max) {
+    return Math.random() * (max - min) + min
+}
+
+function gerarVariacao(valor, min_variacao, max_variacao) {
+    let r = gerarAleatorio(min_variacao, max_variacao)
+    let res = valor + r
+
+    return res
+}
 
 // constantes para configurações
 const SERIAL_BAUD_RATE = 9600;
@@ -18,7 +33,7 @@ const serial = async (valorestemperaturaAnalog) => {
   // conexão com o banco de dados MySQL
   const poolBancoDados = mysql
     .createPool({
-      host: "10.236.48.49",
+      host: "10.18.33.77",
       user: "user_insert_zymos",
       password: "Zymos123!",
       database: "zymos",
@@ -26,17 +41,15 @@ const serial = async (valorestemperaturaAnalog) => {
     })
     .promise();
 
-  // Ids dos lotes
-  const idLote01 = 100;
+  // sensor 1 = real (Arduino); 2 e 3 = simulados a partir da leitura do Arduino
+  const SENSORES = [
+    { sensor: 1, lote: 100, tanque: 1, varMin: -6, varMax: 2 },
+    { sensor: 2, lote: 101, tanque: 2, varMin: -5, varMax: 3 }, // use ids que existam no banco
+    { sensor: 4, lote: 103, tanque: 4, varMin: -7, varMax: 1 }, // use ids que existam no banco
+  ];
 
-  // id do sensore
-  const sensor01 = 1;
-
-  // id tanque
-  const tanque01 = 1;
-
-  // temperatura do lote
-  let tempLote01 = 0;
+  // alerta aberto de cada sensor (id do sensor -> id do alerta)
+  const alertasAbertos = {};
 
   // lista as portas seriais disponíveis e procura pelo Arduino
   const portas = await serialport.SerialPort.list();
@@ -72,39 +85,34 @@ const serial = async (valorestemperaturaAnalog) => {
     .pipe(new serialport.ReadlineParser({ delimiter: "\r\n" }))
     .on("data", async (data) => {
       const dadosSensor = data.split(";");
-
       const tempConvertida = parseFloat(dadosSensor[1]);
-      
-      tempConvertida = limitar(tempConvertida, 0, 30)
-      tempLote01 = gerarVariacao(tempConvertida, -2, 2)
-      
-      console.log("TempConvertida: ", tempConvertida)
-      console.log("tempLote01: ", tempLote01)
+      const base = limitar(tempConvertida, 0, 30);
 
-      const getFaixaIdealLote01 = await getFaixaIdeal(sensor01);
-      const tempMinLote01 = getFaixaIdealLote01[0]?.temperatura_min;
-      const tempMaxLote01 = getFaixaIdealLote01[0]?.temperatura_max;
+      console.log("TempConvertida: ", tempConvertida);
 
-      // armazena os valores dos sensores nos arrays correspondentes
-      valorestemperaturaAnalog.push({
-        temperatura: tempLote01.toFixed(2),
-        faixaIdealMin: tempMinLote01,
-        faixaIdealMax: tempMaxLote01,
-      });
+      for (const s of SENSORES) {
+        const temp = gerarVariacao(base, s.varMin, s.varMax);
+        const faixa = await getFaixaIdeal(s.sensor);
+        const tempMin = faixa[0]?.temperatura_min;
+        const tempMax = faixa[0]?.temperatura_max;
 
-      console.log(
-        `\nLOTE01 | Temp: ${tempLote01.toFixed(2)}°C | Faixa Ideal: [${tempMinLote01}°C - ${tempMaxLote01}°C]`,
-      );
+        // armazena os valores dos sensores nos arrays correspondentes
+        valorestemperaturaAnalog.push({
+          sensor: s.sensor,
+          temperatura: temp.toFixed(2),
+          faixaIdealMin: tempMin,
+          faixaIdealMax: tempMax,
+        });
 
-      // insere os dados no banco de dados (se habilitado)
-      if (HABILITAR_OPERACAO_INSERIR) {
-        await enviarDadosBd(
-          idLote01,
-          tanque01,
-          tempLote01.toFixed(2),
-          getFaixaIdealLote01,
+        console.log(
+          `\nSENSOR ${s.sensor} | Temp: ${temp.toFixed(2)}°C | Faixa Ideal: [${tempMin}°C - ${tempMax}°C]`,
         );
-        console.log(`Dados inseridos no banco com sucesso.`);
+
+        // insere os dados no banco de dados (se habilitado)
+        if (HABILITAR_OPERACAO_INSERIR) {
+          await enviarDadosBd(s.sensor, s.lote, s.tanque, temp.toFixed(2), faixa);
+          console.log(`Sensor ${s.sensor}: dados inseridos no banco com sucesso.`);
+        }
       }
     });
 
@@ -113,12 +121,9 @@ const serial = async (valorestemperaturaAnalog) => {
     console.error(`Erro no Arduino (Mensagem: ${mensagem})`);
   });
 
-  let idGeradoAlerta = null;
-
-  async function enviarDadosBd(fk_lote, fk_tanque, temperatura, faixaIdeal) {
+  async function enviarDadosBd(idSensor, fk_lote, fk_tanque, temperatura, faixaIdeal) {
     let faixaMin = Number(faixaIdeal[0]?.temperatura_min);
     let faixaMax = Number(faixaIdeal[0]?.temperatura_max);
-    let tipoAlertaId = 1;
     let descricao = "";
 
     // este insert irá inserir os dados na tabela "leitura_sensor"
@@ -128,24 +133,22 @@ const serial = async (valorestemperaturaAnalog) => {
     );
     let insertId = response.insertId;
     console.log(insertId, "insertId");
+
+    const alertaAberto = alertasAbertos[idSensor] ?? null;
+
     if (Number(temperatura) < faixaMin) {
-      if (idGeradoAlerta === null) {
-        tipoAlertaId = 1;
+      if (alertaAberto === null) {
         descricao = `A temperatura: ${temperatura} está abaixo do ideal ${faixaMin}`;
-        idGeradoAlerta = await novoAlerta(insertId, tipoAlertaId, descricao);
-        console.log(idGeradoAlerta, "variavel idGeradoAlerta");
+        alertasAbertos[idSensor] = await novoAlerta(insertId, 1, descricao);
       }
-    } else if (Number(temperatura) > 25) {
-      if (idGeradoAlerta === null) {
-        tipoAlertaId = 2;
+    } else if (Number(temperatura) > faixaMax) {
+      if (alertaAberto === null) {
         descricao = `A temperatura: ${temperatura} está acima do ideal ${faixaMax}`;
-        idGeradoAlerta = await novoAlerta(insertId, tipoAlertaId, descricao);
+        alertasAbertos[idSensor] = await novoAlerta(insertId, 2, descricao);
       }
-    } else {
-      if (idGeradoAlerta !== null) {
-        await fecharAlerta(idGeradoAlerta);
-        idGeradoAlerta = null;
-      }
+    } else if (alertaAberto !== null) {
+      await fecharAlerta(alertaAberto);
+      alertasAbertos[idSensor] = null;
     }
     return response;
   }
